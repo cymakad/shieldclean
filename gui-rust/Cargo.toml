@@ -1,6 +1,6 @@
 [package]
 name = "shieldclean-gui"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 description = "ShieldClean pretty GUI (Rust + egui) over the C++ shieldcore engine"
 
