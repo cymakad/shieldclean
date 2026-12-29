@@ -50,13 +50,20 @@ jobs:
           Copy-Item gui-rust\target\release\shieldclean-gui.exe dist\ShieldClean\ShieldCleanRust.exe
           Copy-Item native\core\build\Release\shieldcore-cli.exe dist\ShieldClean\
           Copy-Item native\core\build\Release\shieldcore.dll dist\ShieldClean\
+      - name: Bundle ClamAV + YARA (pinned, SHA256-verified)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File packaging\fetch-engines.ps1
+          Copy-Item THIRD-PARTY-NOTICES.md dist\ShieldClean\
       - name: Verify installer payload
         shell: pwsh
         run: |
-          foreach ($f in @("dist\ShieldClean\ShieldClean.exe","dist\ShieldClean\ShieldCleanCLI.exe","dist\ShieldClean\ShieldCleanRust.exe","dist\ShieldClean\shieldcore-cli.exe","dist\ShieldClean\shieldcore.dll")) {
+          foreach ($f in @("dist\ShieldClean\ShieldClean.exe","dist\ShieldClean\ShieldCleanCLI.exe","dist\ShieldClean\ShieldCleanRust.exe","dist\ShieldClean\shieldcore-cli.exe","dist\ShieldClean\shieldcore.dll","dist\ShieldClean\tools\clamav\clamscan.exe","dist\ShieldClean\tools\clamav\freshclam.exe","dist\ShieldClean\THIRD-PARTY-NOTICES.md")) {
             if (-not (Test-Path $f)) { throw "missing from installer payload: $f" }
           }
           dist\ShieldClean\shieldcore-cli.exe version
+          if (-not ((Test-Path dist\ShieldClean\tools\yara\yara64.exe) -or (Test-Path dist\ShieldClean\tools\yara\yara.exe))) { throw "missing bundled YARA" }
+          dist\ShieldClean\tools\clamav\clamscan.exe --version
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Build installer
