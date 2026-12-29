@@ -5,7 +5,7 @@ from .config import RESOURCES, ROOT, data_dir, is_frozen, load_config
 from .hashdb import HashDB
 from .quarantine import Quarantine
 from .scanner import load_hash_db
-from . import monitor
+from . import canary, downloads, monitor, updates
 
 def default_folders(cfg):
     if cfg.get("watch_folders"): return cfg["watch_folders"]
@@ -73,6 +73,58 @@ class MonitorService:
                 self.stop_event.wait(interval)
 
         t = threading.Thread(target=process_loop, daemon=True); t.start()
+
+        def update_loop():
+            # Silent signature update when due; app update only notifies.
+            while not self.stop_event.is_set():
+                try:
+                    if self.cfg.get("auto_update_signatures", True) and \
+                            updates.signatures_due(self.cfg.get("update_interval_hours", 12)):
+                        updates.update_signatures(on_event=self.log)
+                    if self.cfg.get("app_update_check", True):
+                        info = updates.check_app_update()
+                        if info["update_available"]:
+                            self.log(f"[UPDATE] ShieldClean {info['latest']} available "
+                                     f"(you have {info['current']}): {info['page']} "
+                                     "- run: update download, then install manually")
+                except Exception as e:
+                    self.log(f"update check error: {e}")
+                self.stop_event.wait(3600)
+
+        def canary_loop():
+            if not self.cfg.get("canary_enabled", True):
+                return
+            try:
+                canary.plant()
+            except Exception as e:
+                self.log(f"canary plant error: {e}")
+                return
+            tripped = set()
+            while not self.stop_event.is_set():
+                try:
+                    result = canary.check()
+                    fresh = [x for x in result["tampered"] if x["path"] not in tripped]
+                    if fresh:
+                        tripped.update(x["path"] for x in fresh)
+                        canary.respond(fresh, hash_db=db, quarantine=q,
+                                       cfg=self.cfg, on_event=self.log)
+                except Exception as e:
+                    self.log(f"canary check error: {e}")
+                self.stop_event.wait(30)
+
+        def download_loop():
+            if not self.cfg.get("download_watch", True):
+                return
+            watcher = downloads.DownloadWatcher(
+                downloads.default_folder(self.cfg), db, q,
+                settle_seconds=float(self.cfg.get("download_settle_seconds", 3)),
+                on_event=self.log,
+                quarantine_malicious=bool(self.cfg.get("quarantine_malicious", True)))
+            self.log(f"scan-on-download watching {watcher.folder}")
+            watcher.run(stop_event=self.stop_event)
+
+        for fn in (update_loop, canary_loop, download_loop):
+            threading.Thread(target=fn, daemon=True).start()
         try:
             monitor.watch_folders(
                 folders, db, q,
