@@ -41,8 +41,8 @@ jobs:
         run: |
           cmake -S native/core -B native/core/build -A x64
           cmake --build native/core/build --config Release
-          native\core\build\Release\shieldcore-tests.exe
-          native\core\build\Release\shieldcore-cli.exe version
+          .\native\core\build\Release\shieldcore-tests.exe
+          .\native\core\build\Release\shieldcore-cli.exe version
       - name: Build Rust GUI (egui)
         shell: pwsh
         run: |
@@ -61,9 +61,9 @@ jobs:
           foreach ($f in @("dist\ShieldClean\ShieldClean.exe","dist\ShieldClean\ShieldCleanCLI.exe","dist\ShieldClean\ShieldCleanRust.exe","dist\ShieldClean\shieldcore-cli.exe","dist\ShieldClean\shieldcore.dll","dist\ShieldClean\tools\clamav\clamscan.exe","dist\ShieldClean\tools\clamav\freshclam.exe","dist\ShieldClean\THIRD-PARTY-NOTICES.md")) {
             if (-not (Test-Path $f)) { throw "missing from installer payload: $f" }
           }
-          dist\ShieldClean\shieldcore-cli.exe version
+          .\dist\ShieldClean\shieldcore-cli.exe version
           if (-not ((Test-Path dist\ShieldClean\tools\yara\yara64.exe) -or (Test-Path dist\ShieldClean\tools\yara\yara.exe))) { throw "missing bundled YARA" }
-          dist\ShieldClean\tools\clamav\clamscan.exe --version
+          .\dist\ShieldClean\tools\clamav\clamscan.exe --version
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Build installer
