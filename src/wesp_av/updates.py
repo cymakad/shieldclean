@@ -231,7 +231,7 @@ def update_signatures(db=None, feed_names=("malwarebazaar", "urlhaus"),
         on_event(f"[UPDATE] FAILED ({e}); rolling back to pre-update snapshot")
         db.close()
         _restore(saved)
-        db = HashDB(db_path)  # reopen restored DB for the caller/status
+        db.reopen()  # same handle, restored DB; no leaked connection
         result["hashes_after"] = db.stats()["total"]
     finally:
         shutil.rmtree(snap_dir, ignore_errors=True)
