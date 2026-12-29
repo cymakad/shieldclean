@@ -3,6 +3,7 @@
 # Output: dist\ShieldClean\ShieldClean.exe (+CLI), dist\ShieldClean-Setup-*.exe
 #         (installer only if Inno Setup 6 ISCC.exe is found; otherwise a
 #          portable zip is produced instead)
+param([switch]$SkipEngines)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
@@ -40,6 +41,13 @@ if ($cmake -and $cargo) {
 } else {
     Write-Warning "CMake and/or Cargo not found - installer will be Python-only (no Rust GUI / C++ core). CI builds all three."
 }
+
+if (-not $SkipEngines) {
+    Write-Host "== bundle ClamAV + YARA (pinned, SHA256-verified) =="
+    & powershell -ExecutionPolicy Bypass -File packaging\fetch-engines.ps1
+    if ($LASTEXITCODE -ne 0) { throw "engine bundling failed" }
+    Copy-Item THIRD-PARTY-NOTICES.md dist\ShieldClean\ -Force
+} else { Write-Warning "Skipping engine bundling (-SkipEngines)." }
 
 Write-Host "== smoke: CLI doctor + engines status =="
 & "dist\ShieldClean\ShieldCleanCLI.exe" doctor
