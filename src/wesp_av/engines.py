@@ -47,10 +47,17 @@ def yara_tools() -> dict:
         "yarac": find_tool([f"yarac64{exe}", f"yarac{exe}"], "SHIELDCLEAN_YARAC", ["yara", "YARA"]),
     }
 
+def _cmd(exe, *args):
+    """Command list for an engine; .bat/.cmd wrappers need cmd.exe on Windows."""
+    exe = str(exe)
+    if sys.platform == "win32" and exe.lower().endswith((".bat", ".cmd")):
+        return ["cmd.exe", "/c", exe, *args]
+    return [exe, *args]
+
 def _version(exe, *args):
     if not exe: return None
     try:
-        r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(_cmd(exe, *args), capture_output=True, text=True, timeout=30)
         out = (r.stdout + r.stderr).strip().splitlines()
         return out[0][:200] if out else f"exit {r.returncode}"
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -159,9 +166,9 @@ def clamav_scan_paths(paths, timeout=3600) -> dict[str, str]:
                                          encoding="utf-8") as tf:
             tf.write("\n".join(paths) + "\n"); list_file = tf.name
         try:
-            cmd = [attempt, "--infected", "--no-summary", f"--file-list={list_file}"]
+            cmd = _cmd(attempt, "--infected", "--no-summary", f"--file-list={list_file}")
             if attempt == tools["clamscan"] and db["dir"]:
-                cmd.insert(1, f"--database={db['dir']}")
+                cmd.insert(2 if cmd[0] == "cmd.exe" else 1, f"--database={db['dir']}")
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
             hits = parse_clamscan_output(r.stdout)
             # exit 0 = clean, 1 = infected, 2 = error
@@ -182,7 +189,7 @@ def yara_scan_paths(paths, timeout=1800) -> dict[str, list[str]]:
     # disabling all the others; errors are skipped, not fatal.
     for rule_file in rules:
         try:
-            r = subprocess.run([tools["yara"], "-w", str(rule_file)] + paths,
+            r = subprocess.run(_cmd(tools["yara"], "-w", str(rule_file), *paths),
                                capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -215,7 +222,7 @@ def freshclam_update(timeout=1800) -> dict:
             "DatabaseMirror database.clamav.net\n"
             "Checks 12\n", encoding="utf-8")
     try:
-        r = subprocess.run([tools["freshclam"], f"--config-file={conf}", "--stdout"],
+        r = subprocess.run(_cmd(tools["freshclam"], f"--config-file={conf}", "--stdout"),
                            capture_output=True, text=True, timeout=timeout)
         out = (r.stdout + r.stderr).strip()
         return {"ok": r.returncode == 0, "exit": r.returncode,
@@ -234,7 +241,7 @@ def validate_yara_rule(path) -> dict:
         with tempfile.NamedTemporaryFile(suffix=".yarc", delete=False) as tf:
             out = tf.name
         try:
-            r = subprocess.run([tools["yarac"], str(p), out],
+            r = subprocess.run(_cmd(tools["yarac"], str(p), out),
                                capture_output=True, text=True, timeout=120)
             if r.returncode != 0:
                 return {"ok": False, "error": (r.stdout + r.stderr).strip()[:1000]}
