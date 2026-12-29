@@ -9,7 +9,8 @@ from pathlib import Path
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
-    from . import cleanup, engines, feeds, firewall, registry_audit
+    from . import __version__
+    from . import canary, cleanup, downloads, engines, feeds, firewall, registry_audit, updates
     from .config import load_config, save_config
     from .doctor import doctor
     from .hashdb import HashDB
@@ -19,7 +20,7 @@ def main():
 
     cfg = load_config()
     root = tk.Tk()
-    root.title("ShieldClean v0.4 — antivirus + cleanup (Defender stays on)")
+    root.title(f"ShieldClean v{__version__} — antivirus + cleanup (Defender stays on)")
     root.geometry("980x680")
     q: queue.Queue = queue.Queue()
     monitor_svc = MonitorService(cfg, on_event=lambda m: q.put(("log", m)))
@@ -36,7 +37,7 @@ def main():
     nb = ttk.Notebook(root); nb.pack(fill="both", expand=True)
     tabs = {}
     for name in ("Dashboard", "Scan", "Quarantine", "Cleanup", "Docker/WSL",
-                 "Registry", "Firewall", "Feeds", "Engines", "Monitor"):
+                 "Registry", "Firewall", "Feeds", "Engines", "Monitor", "Protection"):
         frame = ttk.Frame(nb); nb.add(frame, text=name); tabs[name] = frame
     log_box = tk.Text(root, height=10, wrap="word")
     log_box.pack(fill="x")
@@ -52,7 +53,8 @@ def main():
         def work():
             try:
                 _t, info, stats, svc = fn()
-                text = ("ShieldClean v0.4 (Track A). Windows Defender real-time "
+                text = (f"ShieldClean v{__version__} (Track A), coded by Muse. "
+                        "Windows Defender real-time "
                         "protection must stay ON — this app is a second layer, "
                         "not a Defender replacement.\n\n"
                         f"Known-bad hashes in DB: {stats['total']}  {stats['by_source']}\n"
@@ -299,6 +301,40 @@ def main():
                        run_task_scheduler("uninstall", execute=True), indent=2))).pack(anchor="w")
     ttk.Label(mon, text="Real Windows service (admin, pywin32): see README. "
                         "Task Scheduler route is recommended for personal use.").pack(anchor="w")
+
+    # Protection: updates + canary + scan-on-download (v0.9)
+    prot = tabs["Protection"]
+    ttk.Label(prot, text=f"ShieldClean v{__version__} — coded by Muse. "
+                         "App updates are never installed silently.").pack(anchor="w")
+    ttk.Button(prot, text="Update status",
+               command=lambda: run_async("update status",
+                   lambda: json.dumps(updates.status(), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Update signatures now (feeds + freshclam, rollback on failure)…",
+               command=lambda: messagebox.askyesno("Update signatures",
+                   "Download signature updates now? A bad update rolls back automatically.")
+                   and run_async("signature update",
+                       lambda: json.dumps(updates.update_signatures(), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Check for app update (GitHub Releases)",
+               command=lambda: run_async("app update check",
+                   lambda: json.dumps(updates.check_app_update(), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Download app update installer (you run it yourself)…",
+               command=lambda: messagebox.askyesno("App update",
+                   "Download the new installer? It will NOT be run automatically.")
+                   and run_async("app update download",
+                       lambda: json.dumps(updates.download_installer(
+                           updates.check_app_update()), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Canary status / integrity check",
+               command=lambda: run_async("canary status",
+                   lambda: json.dumps(canary.status(), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Plant canaries (Documents + Desktop)",
+               command=lambda: run_async("canary plant",
+                   lambda: json.dumps(canary.plant(), indent=2, default=str))).pack(anchor="w")
+    ttk.Button(prot, text="Scan-on-download status",
+               command=lambda: run_async("downloads status",
+                   lambda: json.dumps(downloads.status(), indent=2, default=str))).pack(anchor="w")
+    ttk.Label(prot, text="Canary kill is opt-in (config canary_kill) and only for "
+                         "known-bad processes. Download watcher + canary + silent "
+                         "signature updates run inside the monitor service.").pack(anchor="w")
 
     # queue consumer for tab updates
     def poll2():
