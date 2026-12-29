@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#12201c"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2ecc8c"/><stop offset="1" stop-color="#146e3e"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#27cc82" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#27cc82" stop-opacity="0"/></radialGradient>
+    <style>
+      text { font-family: "Segoe UI", "DejaVu Sans", sans-serif; }
+      .title { font-size: 88px; font-weight: 700; fill: #f0f6fc; }
+      .tag { font-size: 40px; } .chip { font-size: 25px; font-weight: 700; fill: #f0f6fc; }
+      .small { font-size: 30px; fill: #a0afbe; }
+    </style>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <circle cx="310" cy="310" r="280" fill="url(#glow)"/>
+  <path d="M310 120 L475 181 C475 330 420 430 310 500 C200 430 145 330 145 181 Z"
+        fill="url(#shield)" stroke="#78ebb4" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M310 152 L443 201 C443 322 398 405 310 462 C222 405 177 322 177 201 Z"
+        fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="3"/>
+  <polyline points="241,318 290,375 389,249" fill="none" stroke="#ffffff"
+            stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="560" y="195" class="title">ShieldClean</text>
+  <text x="564" y="258" class="tag" fill="#27cc82">Windows antivirus</text>
+  <text x="564" y="308" class="tag" fill="#a0afbe">C++ core · Rust GUI</text>
+  <g><rect x="564" y="352" width="261" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="694" y="382" class="chip" text-anchor="middle">Hash DB + feeds</text></g>
+  <g><rect x="841" y="352" width="231" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="956" y="382" class="chip" text-anchor="middle">ClamAV + YARA</text></g>
+  <g><rect x="564" y="406" width="186" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="657" y="436" class="chip" text-anchor="middle">Quarantine</text></g>
+  <g><rect x="766" y="406" width="366" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="949" y="436" class="chip" text-anchor="middle">Cleanup / Docker / WSL</text></g>
+  <g><rect x="564" y="460" width="321" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="724" y="490" class="chip" text-anchor="middle">Registry + Firewall</text></g>
+  <g><rect x="901" y="460" width="291" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="1046" y="490" class="chip" text-anchor="middle">Ransomware canary</text></g>
+  <g><rect x="564" y="514" width="276" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="702" y="544" class="chip" text-anchor="middle">Scan-on-download</text></g>
+  <g><rect x="856" y="514" width="201" height="44" rx="22" fill="#1e2a34" stroke="#344a58" stroke-width="2"/><text x="956" y="544" class="chip" text-anchor="middle">Auto-update</text></g>
+  <text x="60" y="612" class="small">Coded by Muse</text>
+</svg>

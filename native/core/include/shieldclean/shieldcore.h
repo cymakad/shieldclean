@@ -3,7 +3,13 @@
  * All scan functions return a heap-allocated UTF-8 JSON string that the
  * caller must release with sc_free(). JSON verdict shape matches the
  * Python prototype: {path, sha256, md5, sha1, size, status, name,
- * source, score, reasons[]}.
+ * source, score, reasons[], protected, signals[]}.
+ * False-positive guardrails: status may be "allowed" (user allowlist
+ * match, never quarantined); protected=true marks system paths
+ * (System32/SysWOW64/WinSxS, /usr/bin, /bin) that are reported but
+ * never auto-quarantined; heuristics alone never reach "malicious"
+ * and "suspicious" needs score>=50 from >=2 signal groups (or one
+ * >=50 disguise signal).
  */
 #ifndef SHIELDCLEAN_SHIELDCORE_H
 #define SHIELDCLEAN_SHIELDCORE_H
@@ -41,6 +47,20 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
                                  const char* db_path, int recursive,
                                  int include_clean, int use_clamav, int use_yara,
                                  const char* yara_rules_dir);
+/* Same, with an explicit allowlist.json ({"hashes":[...],"paths":[...]}).
+ * NULL allowlist_path = $SHIELDCLEAN_ALLOWLIST, else
+ * $SHIELDCLEAN_DATA/allowlist.json when present. */
+SC_API char* sc_scan_dir_ex2_json(const char* path, const char* hash_list_path,
+                                  const char* db_path, int recursive,
+                                  int include_clean, int use_clamav, int use_yara,
+                                  const char* yara_rules_dir,
+                                  const char* allowlist_path);
+
+/* User allowlist (same file format as the Python app). value is an
+ * md5/sha1/sha256 hash or a file path. */
+SC_API char* sc_allowlist_list_json(const char* allowlist_path);
+SC_API char* sc_allowlist_add_json(const char* allowlist_path, const char* value);
+SC_API char* sc_allowlist_remove_json(const char* allowlist_path, const char* value);
 
 /* SQLite hash DB (same schema/file as the Python app's hashes.db). */
 SC_API char* sc_db_stats_json(const char* db_path);
@@ -51,6 +71,11 @@ SC_API char* sc_db_import_list_json(const char* db_path, const char* list_path,
 SC_API char* sc_quarantine_add_json(const char* quarantine_dir, const char* path,
                                     const char* name, const char* source,
                                     const char* sha256);
+/* force != 0 also quarantines protected system paths. Allowlisted
+ * files are refused either way. */
+SC_API char* sc_quarantine_add_ex_json(const char* quarantine_dir, const char* path,
+                                       const char* name, const char* source,
+                                       const char* sha256, int force);
 SC_API char* sc_quarantine_list_json(const char* quarantine_dir);
 SC_API char* sc_quarantine_restore_json(const char* quarantine_dir, const char* id);
 SC_API char* sc_quarantine_delete_json(const char* quarantine_dir, const char* id);

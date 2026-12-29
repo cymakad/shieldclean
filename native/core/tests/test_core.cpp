@@ -180,6 +180,39 @@ int main() {
         assert(!fs::exists(watch / "eicar.com"));
     }
 
+    // False-positive guardrails: allowlist, protected path, weak signal
+    {
+        auto allow_file = (dir / "allowlist.json").string();
+        char* j = sc_allowlist_add_json(allow_file.c_str(), eicar.string().c_str());
+        std::string out = j; sc_free(j);
+        assert(out.find("\"ok\":true") != std::string::npos);
+        j = sc_scan_dir_ex2_json(eicar.string().c_str(), nullptr, nullptr,
+                                 1, 1, 0, 0, nullptr, allow_file.c_str());
+        out = j; sc_free(j);
+        assert(out.find("\"allowed\"") != std::string::npos);
+        // single weak signal: exe in Temp alone stays clean-with-reasons
+        auto weak = temp / "tool.exe";
+        { std::ofstream(weak) << "MZ"; }
+        out = scan(weak);
+        assert(out.find("\"clean\"") != std::string::npos);
+        assert(out.find("Temp/AppData") != std::string::npos);
+        // protected path: EICAR capped at suspicious, quarantine refused
+        auto sysdir = dir / "Windows" / "System32";
+        fs::create_directories(sysdir);
+        auto sys_eicar = sysdir / "eicar.com";
+        { std::ofstream(sys_eicar)
+              << "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"; }
+        out = scan(sys_eicar);
+        assert(out.find("\"protected\":true") != std::string::npos);
+        assert(out.find("\"suspicious\"") != std::string::npos);
+        auto qdir2 = (dir / "Quarantine2").string();
+        j = sc_quarantine_add_json(qdir2.c_str(), sys_eicar.string().c_str(),
+                                   "EICAR", "eicar", "");
+        out = j; sc_free(j);
+        assert(out.find("\"ok\":false") != std::string::npos);
+        assert(fs::exists(sys_eicar));
+    }
+
     std::printf("shieldcore tests OK (%s)\n", sc_version());
     return 0;
 }

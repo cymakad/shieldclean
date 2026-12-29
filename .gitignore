@@ -10,3 +10,4 @@ gui-rust/target/
 packaging/shieldclean.ico
 packaging/shieldclean.png
 build-cache/
+native/core/build-fuzz/

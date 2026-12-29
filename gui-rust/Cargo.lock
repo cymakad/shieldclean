@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "shieldclean-gui"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "rfd",

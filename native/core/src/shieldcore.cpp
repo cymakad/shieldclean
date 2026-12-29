@@ -45,7 +45,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kVersion = "0.9.0-core";
+constexpr const char* kVersion = "1.0.0-core";
 const std::string kEicar =
     "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
 
@@ -194,22 +194,33 @@ std::vector<std::string> suffixes_of(const fs::path& p) {
 }
 
 // PE: verify signature, return max section entropy (0 if not a PE).
+// Every offset/size from the file is untrusted (fuzzed, see
+// native/core/fuzz): all arithmetic in uint64_t, every seek checked
+// against the real file size, reads clamped to what remains.
 double pe_max_section_entropy(const fs::path& path,
                               const std::vector<unsigned char>& head) {
     if (head.size() < 0x40 || head[0] != 'M' || head[1] != 'Z') return 0.0;
     uint32_t pe_off = head[0x3C] | (head[0x3D] << 8) | (head[0x3E] << 16) |
                       (static_cast<uint32_t>(head[0x3F]) << 24);
+    std::error_code ec;
+    uint64_t file_size = fs::file_size(path, ec);
+    if (ec || static_cast<uint64_t>(pe_off) + 24 > file_size) return 0.0;
     std::ifstream in(path, std::ios::binary);
     if (!in) return 0.0;
-    in.seekg(pe_off);
+    in.seekg(static_cast<std::streamoff>(pe_off));
     std::array<unsigned char, 24> coff{};
     in.read(reinterpret_cast<char*>(coff.data()), coff.size());
     if (in.gcount() < 24 || std::memcmp(coff.data(), "PE\0\0", 4) != 0) return 0.0;
     uint16_t sections = coff[6] | (coff[7] << 8);
     uint16_t opt_size = coff[20] | (coff[21] << 8);
-    in.seekg(pe_off + 24 + opt_size);
+    uint64_t table_off = static_cast<uint64_t>(pe_off) + 24 + opt_size;
+    if (table_off > file_size) return 0.0;
     double best = 0.0;
     for (int i = 0; i < sections && i < 96; ++i) {
+        uint64_t sec_off = table_off + 40ull * i;
+        if (sec_off + 40 > file_size) break;
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(sec_off));
         std::array<unsigned char, 40> sec{};
         in.read(reinterpret_cast<char*>(sec.data()), sec.size());
         if (in.gcount() < 40) break;
@@ -218,12 +229,17 @@ double pe_max_section_entropy(const fs::path& path,
         uint32_t raw_ptr = sec[20] | (sec[21] << 8) | (sec[22] << 16) |
                            (static_cast<uint32_t>(sec[23]) << 24);
         if (!raw_size || raw_size > 64u * 1024 * 1024) continue;
-        std::streampos here = in.tellg();
-        in.seekg(raw_ptr);
-        std::vector<unsigned char> data(std::min<uint32_t>(raw_size, 1 << 20));
-        in.read(reinterpret_cast<char*>(data.data()), data.size());
-        best = std::max(best, entropy(data.data(), in.gcount()));
-        in.seekg(here);
+        if (raw_ptr >= file_size) continue;
+        uint64_t avail = file_size - raw_ptr;
+        size_t want = static_cast<size_t>(
+            std::min<uint64_t>({raw_size, avail, 1ull << 20}));
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(raw_ptr));
+        std::vector<unsigned char> data(want);
+        in.read(reinterpret_cast<char*>(data.data()),
+                static_cast<std::streamsize>(data.size()));
+        best = std::max(best, entropy(data.data(),
+                                      static_cast<size_t>(in.gcount())));
     }
     return best;
 }
@@ -232,13 +248,20 @@ struct Verdict {
     std::string path, sha256, md5, sha1, status = "clean", name, source;
     uint64_t size = 0; int score = 0;
     std::vector<std::string> reasons;
+    bool is_protected = false;                 // system path guardrail
+    std::vector<std::string> signals;          // independent signal groups
+    std::vector<std::pair<std::string, int>> signal_scores;  // internal
     std::string to_json() const {
         std::ostringstream o;
         o << "{\"path\":\"" << json_escape(path) << "\",\"sha256\":\"" << sha256
           << "\",\"md5\":\"" << md5 << "\",\"sha1\":\"" << sha1
           << "\",\"size\":" << size << ",\"status\":\"" << status
           << "\",\"name\":\"" << json_escape(name) << "\",\"source\":\"" << source
-          << "\",\"score\":" << score << ",\"reasons\":[";
+          << "\",\"score\":" << score << ",\"protected\":"
+          << (is_protected ? "true" : "false") << ",\"signals\":[";
+        for (size_t i = 0; i < signals.size(); ++i)
+            o << (i ? "," : "") << "\"" << json_escape(signals[i]) << "\"";
+        o << "],\"reasons\":[";
         for (size_t i = 0; i < reasons.size(); ++i)
             o << (i ? "," : "") << "\"" << json_escape(reasons[i]) << "\"";
         o << "]}";
@@ -268,24 +291,195 @@ HashDb load_hash_list(const char* path) {
     return db;
 }
 
-Verdict scan_one(const fs::path& path, const HashDb& db) {
+
+// ---- false-positive guardrails: allowlist + protected paths ---------------
+std::string norm_path_key(const fs::path& path) {
+    std::error_code ec;
+    fs::path abs = fs::absolute(path, ec);
+    std::string key = (ec ? path : abs).lexically_normal().string();
+    std::replace(key.begin(), key.end(), '\\', '/');
+#if defined(_WIN32)
+    key = lower(key);
+#endif
+    return key;
+}
+
+bool is_protected_path(const fs::path& path) {
+    // Windows system dirs anywhere in the path; POSIX /usr/bin and
+    // /bin only at the root (~/project/usr/bin is not protected).
+    std::string raw = path.string();
+    std::replace(raw.begin(), raw.end(), '\\', '/');
+    std::vector<std::string> parts;
+    std::stringstream ss(raw); std::string part;
+    while (std::getline(ss, part, '/'))
+        if (!part.empty()) parts.push_back(lower(part));
+    for (size_t i = 0; i + 1 < parts.size(); ++i)
+        if (parts[i] == "windows" &&
+            (parts[i + 1] == "system32" || parts[i + 1] == "syswow64" ||
+             parts[i + 1] == "winsxs"))
+            return true;
+    if (!raw.empty() && raw[0] == '/') {
+        if (parts.size() >= 2 && parts[0] == "usr" && parts[1] == "bin")
+            return true;
+        if (!parts.empty() && parts[0] == "bin") return true;
+    }
+    return false;
+}
+
+struct Allowlist {
+    std::set<std::string> hashes;  // lowercase md5/sha1/sha256
+    std::set<std::string> paths;   // norm_path_key() values
+    fs::path file;
+    bool matches(const fs::path& path, const Hashes& h) const {
+        if (hashes.count(h.md5) || hashes.count(h.sha1) || hashes.count(h.sha256))
+            return true;
+        return paths.count(norm_path_key(path)) > 0;
+    }
+};
+
+bool is_hash_value(const std::string& v) {
+    if (v.size() != 32 && v.size() != 40 && v.size() != 64) return false;
+    return std::all_of(v.begin(), v.end(),
+                       [](unsigned char c) { return std::isxdigit(c); });
+}
+
+// Extract the string array stored under "key" in our allowlist JSON.
+std::vector<std::string> json_string_array(const std::string& text,
+                                           const std::string& key) {
+    std::vector<std::string> out;
+    size_t pos = text.find("\"" + key + "\"");
+    if (pos == std::string::npos) return out;
+    pos = text.find('[', pos);
+    size_t end = text.find(']', pos);
+    if (pos == std::string::npos || end == std::string::npos) return out;
+    for (size_t i = pos; i < end; ++i) {
+        if (text[i] != '"') continue;
+        std::string val;
+        for (++i; i < end && text[i] != '"'; ++i) {
+            if (text[i] == '\\' && i + 1 < end) {
+                char n = text[++i];
+                val += (n == 'n' ? '\n' : n == 't' ? '\t' : n);
+            } else val += text[i];
+        }
+        out.push_back(val);
+    }
+    return out;
+}
+
+fs::path default_allowlist_file() {
+    if (const char* env = std::getenv("SHIELDCLEAN_ALLOWLIST"); env && *env)
+        return env;
+    if (const char* data = std::getenv("SHIELDCLEAN_DATA"); data && *data)
+        return fs::path(data) / "allowlist.json";
+    return {};
+}
+
+Allowlist load_allowlist(const char* allowlist_path) {
+    Allowlist allow;
+    allow.file = allowlist_path ? fs::path(allowlist_path)
+                                : default_allowlist_file();
+    if (allow.file.empty()) return allow;
+    std::ifstream in(allow.file);
+    if (!in) return allow;
+    std::string text((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    for (auto& h : json_string_array(text, "hashes")) allow.hashes.insert(lower(h));
+    for (auto& p : json_string_array(text, "paths"))
+        allow.paths.insert(norm_path_key(fs::path(p)));
+    return allow;
+}
+
+bool save_allowlist(const Allowlist& allow) {
+    if (allow.file.empty()) return false;
+    std::error_code ec;
+    fs::create_directories(allow.file.parent_path(), ec);
+    std::ofstream out(allow.file);
+    if (!out) return false;
+    auto write_array = [&](const char* key, const std::set<std::string>& vals,
+                           bool last) {
+        out << "  \"" << key << "\": [";
+        size_t i = 0;
+        for (auto& v : vals)
+            out << (i++ ? ", " : "") << "\"" << json_escape(v) << "\"";
+        out << "]" << (last ? "\n" : ",\n");
+    };
+    out << "{\n";
+    write_array("hashes", allow.hashes, false);
+    write_array("paths", allow.paths, true);
+    out << "}\n";
+    return true;
+}
+
+std::string allowlist_json(const Allowlist& allow) {
+    std::ostringstream o;
+    o << "{\"path\":\"" << json_escape(allow.file.string()) << "\",\"hashes\":[";
+    size_t i = 0;
+    for (auto& h : allow.hashes) o << (i++ ? "," : "") << "\"" << h << "\"";
+    o << "],\"paths\":[";
+    i = 0;
+    for (auto& p : allow.paths)
+        o << (i++ ? "," : "") << "\"" << json_escape(p) << "\"";
+    o << "]}";
+    return o.str();
+}
+
+bool is_suspicious_score(int score,
+                         const std::vector<std::pair<std::string, int>>& signals) {
+    // Mirror of Python _is_suspicious: score>=50 from >=2 independent
+    // signal groups, or one >=50 disguise signal (double extension).
+    if (score < 50) return false;
+    std::set<std::string> groups;
+    int strongest = 0;
+    for (auto& [g, pts] : signals) { groups.insert(g); strongest = std::max(strongest, pts); }
+    return groups.size() >= 2 || strongest >= 50;
+}
+
+Verdict cap_protected(Verdict v, bool authoritative) {
+    if (v.is_protected && v.status == "malicious" && !authoritative) {
+        v.status = "suspicious";
+        v.reasons.push_back(
+            "protected system path: capped at suspicious, not auto-quarantined");
+    } else if (v.is_protected && v.status == "malicious") {
+        v.reasons.push_back(
+            "protected system path: reported only, quarantine requires force");
+    }
+    return v;
+}
+
+void refresh_signals(Verdict& v) {
+    std::set<std::string> groups;
+    for (auto& [g, pts] : v.signal_scores) groups.insert(g);
+    v.signals.assign(groups.begin(), groups.end());
+}
+
+Verdict scan_one(const fs::path& path, const HashDb& db,
+                 const Allowlist& allow = Allowlist{}) {
     Verdict v; v.path = path.string();
+    v.is_protected = is_protected_path(path);
     std::vector<unsigned char> head;
     Hashes h = hash_file(path, &head);
     if (!h.ok) { v.status = "error"; v.reasons = {"cannot read file"}; return v; }
     v.md5 = h.md5; v.sha1 = h.sha1; v.sha256 = h.sha256; v.size = h.size;
 
+    // Allowlist wins over every detection source (user vouched for
+    // this exact file); "allowed" is never quarantined.
+    if (allow.matches(path, h)) {
+        v.status = "allowed"; v.name = "allowlisted"; v.source = "allowlist";
+        v.score = 0; v.reasons = {"allowlisted by user"};
+        return v;
+    }
+
     for (const std::string& key : {h.sha256, h.sha1, h.md5}) {
         auto it = db.find(key);
         if (it != db.end()) {
             v.status = "malicious"; v.name = it->second; v.source = "hash-db";
-            v.score = 100; return v;
+            v.score = 100; return cap_protected(v, true);
         }
     }
     std::string head_str(head.begin(), head.end());
     if (head_str.find(kEicar) != std::string::npos) {
         v.status = "malicious"; v.name = "EICAR-Test-File"; v.source = "eicar";
-        v.score = 100; return v;
+        v.score = 100; return cap_protected(v, false);
     }
 
     auto suffixes = suffixes_of(path);
@@ -296,25 +490,39 @@ Verdict scan_one(const fs::path& path, const HashDb& db) {
 
     if (suffixes.size() >= 2 && doc_ext().count(suffixes[suffixes.size() - 2]) &&
         exec_ext().count(ext)) {
-        v.score += 50;
+        v.score += 50; v.signal_scores.push_back({"disguise", 50});
         v.reasons.push_back("double extension " + suffixes[suffixes.size() - 2] + ext);
     }
     if (exec_ext().count(ext) && in_temp) {
-        v.score += 25; v.reasons.push_back("executable/script in Temp/AppData");
+        v.score += 25; v.signal_scores.push_back({"location", 25});
+        v.reasons.push_back("executable/script in Temp/AppData");
     }
     if ((ext == ".ps1" || ext == ".vbs" || ext == ".js" || ext == ".hta") && in_temp) {
-        v.score += 25; v.reasons.push_back("script in Temp/AppData");
+        v.score += 25; v.signal_scores.push_back({"location", 25});
+        v.reasons.push_back("script in Temp/AppData");
+    }
+    {
+        // random-looking executable name in Temp/AppData (Python parity)
+        std::string stem = lower(path.stem().string());
+        bool random_name = stem.size() >= 8 &&
+            std::all_of(stem.begin(), stem.end(),
+                        [](unsigned char c) { return std::isalnum(c); }) &&
+            (ext == ".exe" || ext == ".dll" || ext == ".scr");
+        if (random_name && in_temp) {
+            v.score += 15; v.signal_scores.push_back({"name", 15});
+            v.reasons.push_back("random-looking executable name in Temp/AppData");
+        }
     }
     if (head.size() >= 2 && head[0] == 'M' && head[1] == 'Z') {
         double ent = entropy(head.data(), head.size());
         if (ent > 7.2) {
-            v.score += 20;
+            v.score += 20; v.signal_scores.push_back({"content", 20});
             char buf[64]; std::snprintf(buf, sizeof buf, "high-entropy PE head (%.2f)", ent);
             v.reasons.push_back(buf);
         }
         double sec_ent = pe_max_section_entropy(path, head);
         if (sec_ent > 7.4) {
-            v.score += 15;
+            v.score += 15; v.signal_scores.push_back({"content", 15});
             char buf[80];
             std::snprintf(buf, sizeof buf, "packed-looking PE section (entropy %.2f)", sec_ent);
             v.reasons.push_back(buf);
@@ -322,16 +530,20 @@ Verdict scan_one(const fs::path& path, const HashDb& db) {
         static const std::set<std::string> pe_ext = {".exe", ".dll", ".scr", ".com",
                                                      ".sys", ".ocx", ".cpl"};
         if (!pe_ext.count(ext)) {
-            v.score += 30;
+            v.score += 30; v.signal_scores.push_back({"disguise", 30});
             v.reasons.push_back("PE executable with non-executable extension");
         }
     }
     std::error_code ec;
     if (fs::exists(fs::path(path.string() + ":Zone.Identifier"), ec)) {
         v.reasons.push_back("downloaded file (Zone.Identifier)");
-        if (exec_ext().count(ext)) v.score += 10;
+        if (exec_ext().count(ext)) {
+            v.score += 10; v.signal_scores.push_back({"origin", 10});
+        }
     }
-    if (v.score >= 50) v.status = "suspicious";
+    refresh_signals(v);
+    // Heuristics alone never reach "malicious" (see is_suspicious_score).
+    if (is_suspicious_score(v.score, v.signal_scores)) v.status = "suspicious";
     return v;
 }
 
@@ -586,7 +798,8 @@ SC_API const char* sc_version(void) { return kVersion; }
 
 SC_API char* sc_scan_file_json(const char* path, const char* hash_list_path) {
     if (!path) return dup_cstr("{\"status\":\"error\",\"reasons\":[\"no path\"]}");
-    return dup_cstr(scan_one(fs::path(path), load_hash_list(hash_list_path)).to_json());
+    return dup_cstr(scan_one(fs::path(path), load_hash_list(hash_list_path),
+                             load_allowlist(nullptr)).to_json());
 }
 
 SC_API char* sc_hash_file_json(const char* path) {
@@ -603,6 +816,7 @@ SC_API char* sc_scan_dir_json(const char* path, const char* hash_list_path,
                               int recursive, int include_clean) {
     if (!path) return dup_cstr("[]");
     HashDb db = load_hash_list(hash_list_path);
+    Allowlist allow = load_allowlist(nullptr);
     std::vector<fs::path> files;
     std::error_code ec;
     if (fs::is_regular_file(path, ec)) {
@@ -621,7 +835,7 @@ SC_API char* sc_scan_dir_json(const char* path, const char* hash_list_path,
     for (unsigned t = 0; t < threads; ++t)
         pool.emplace_back([&] {
             for (size_t i = next.fetch_add(1); i < files.size(); i = next.fetch_add(1))
-                results[i] = scan_one(files[i], db);
+                results[i] = scan_one(files[i], db, allow);
         });
     for (auto& th : pool) th.join();
 
@@ -640,8 +854,19 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
                                  const char* db_path, int recursive,
                                  int include_clean, int use_clamav, int use_yara,
                                  const char* yara_rules_dir) {
+    return sc_scan_dir_ex2_json(path, hash_list_path, db_path, recursive,
+                                include_clean, use_clamav, use_yara,
+                                yara_rules_dir, nullptr);
+}
+
+SC_API char* sc_scan_dir_ex2_json(const char* path, const char* hash_list_path,
+                                  const char* db_path, int recursive,
+                                  int include_clean, int use_clamav, int use_yara,
+                                  const char* yara_rules_dir,
+                                  const char* allowlist_path) {
     if (!path) return dup_cstr("[]");
     HashDb list_db = load_hash_list(hash_list_path);
+    Allowlist allow = load_allowlist(allowlist_path);
     std::vector<fs::path> files;
     std::error_code ec;
     if (fs::is_regular_file(path, ec)) files.push_back(path);
@@ -667,7 +892,8 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
             std::unique_ptr<sc_sqlite::Connection> conn;
             if (db_path) conn = std::make_unique<sc_sqlite::Connection>(db_path);
             for (size_t i = next.fetch_add(1); i < files.size(); i = next.fetch_add(1)) {
-                Verdict v = scan_one(files[i], list_db);
+                Verdict v = scan_one(files[i], list_db, allow);
+                if (v.status == "allowed") { results[i] = v; continue; }
                 if (v.status != "malicious" && conn && conn->ok()) {
                     Hashes h; h.md5 = v.md5; h.sha1 = v.sha1; h.sha256 = v.sha256;
                     auto hit = db_lookup(*conn, h);
@@ -675,12 +901,14 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
                         v.status = "malicious"; v.name = hit.first;
                         v.source = hit.second.empty() ? "hash-db" : hit.second;
                         v.score = 100;
+                        v = cap_protected(v, true);
                     }
                 }
                 auto cit = clam_hits.find(files[i].string());
                 if (v.status != "malicious" && cit != clam_hits.end()) {
                     v.status = "malicious"; v.name = cit->second;
                     v.source = "clamav"; v.score = 100;
+                    v = cap_protected(v, true);
                 }
                 auto yit = yara_hits.find(files[i].string());
                 if (v.status != "malicious" && yit != yara_hits.end()) {
@@ -688,13 +916,17 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
                     for (size_t k = 0; k < yit->second.size(); ++k)
                         joined += (k ? ", " : "") + yit->second[k];
                     v.reasons.push_back("YARA: " + joined);
+                    v.signal_scores.push_back({"yara", 40});
+                    refresh_signals(v);
                     if (yara_malicious(yit->second)) {
                         v.status = "malicious"; v.name = joined;
                         v.source = "yara"; v.score = 100;
+                        v = cap_protected(v, false);
                     } else {
                         v.score += 40;
                         if (v.name.empty()) { v.name = joined; v.source = "yara"; }
-                        if (v.score >= 50) v.status = "suspicious";
+                        if (is_suspicious_score(v.score, v.signal_scores))
+                            v.status = "suspicious";
                     }
                 }
                 results[i] = v;
@@ -709,6 +941,41 @@ SC_API char* sc_scan_dir_ex_json(const char* path, const char* hash_list_path,
     }
     o << "]";
     return dup_cstr(o.str());
+}
+
+SC_API char* sc_allowlist_list_json(const char* allowlist_path) {
+    return dup_cstr(allowlist_json(load_allowlist(allowlist_path)));
+}
+
+SC_API char* sc_allowlist_add_json(const char* allowlist_path, const char* value) {
+    if (!value || !*value)
+        return dup_cstr("{\"ok\":false,\"error\":\"need hash or path\"}");
+    Allowlist allow = load_allowlist(allowlist_path);
+    if (allow.file.empty())
+        return dup_cstr("{\"ok\":false,\"error\":\"no allowlist file "
+                        "(set SHIELDCLEAN_DATA or pass a path)\"}");
+    std::string v = value;
+    std::string kind = is_hash_value(v) ? "hash" : "path";
+    if (kind == "hash") allow.hashes.insert(lower(v));
+    else allow.paths.insert(norm_path_key(fs::path(v)));
+    if (!save_allowlist(allow))
+        return dup_cstr("{\"ok\":false,\"error\":\"cannot write allowlist\"}");
+    return dup_cstr("{\"ok\":true,\"kind\":\"" + kind +
+                    "\",\"allowlist\":" + allowlist_json(allow) + "}");
+}
+
+SC_API char* sc_allowlist_remove_json(const char* allowlist_path, const char* value) {
+    if (!value || !*value)
+        return dup_cstr("{\"ok\":false,\"error\":\"need hash or path\"}");
+    Allowlist allow = load_allowlist(allowlist_path);
+    std::string v = value;
+    size_t removed = is_hash_value(v) ? allow.hashes.erase(lower(v))
+                                      : allow.paths.erase(norm_path_key(fs::path(v)));
+    if (removed && !save_allowlist(allow))
+        return dup_cstr("{\"ok\":false,\"error\":\"cannot write allowlist\"}");
+    return dup_cstr(std::string("{\"ok\":") + (removed ? "true" : "false") +
+                    ",\"removed\":" + (removed ? "true" : "false") +
+                    ",\"allowlist\":" + allowlist_json(allow) + "}");
 }
 
 SC_API char* sc_db_stats_json(const char* db_path) {
@@ -762,9 +1029,27 @@ SC_API char* sc_db_import_list_json(const char* db_path, const char* list_path,
 SC_API char* sc_quarantine_add_json(const char* quarantine_dir, const char* path,
                                     const char* name, const char* source,
                                     const char* sha256) {
+    return sc_quarantine_add_ex_json(quarantine_dir, path, name, source,
+                                     sha256, 0);
+}
+
+SC_API char* sc_quarantine_add_ex_json(const char* quarantine_dir, const char* path,
+                                       const char* name, const char* source,
+                                       const char* sha256, int force) {
     if (!quarantine_dir || !path)
         return dup_cstr("{\"ok\":false,\"error\":\"need dir and path\"}");
     fs::path dir(quarantine_dir), src(path);
+    // Guardrails: allowlisted never quarantined; protected system
+    // paths refused unless force (auto-quarantine passes force=0).
+    {
+        Hashes h; h.sha256 = sha256 ? lower(sha256) : "";
+        if (load_allowlist(nullptr).matches(src, h))
+            return dup_cstr("{\"ok\":false,\"error\":\"allowlisted file is "
+                            "never quarantined\"}");
+        if (!force && is_protected_path(src))
+            return dup_cstr("{\"ok\":false,\"error\":\"protected system "
+                            "path, refusing to quarantine (use force)\"}");
+    }
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (!fs::is_regular_file(src, ec))

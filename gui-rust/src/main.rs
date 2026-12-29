@@ -246,6 +246,170 @@ const AMBER: egui::Color32 = egui::Color32::from_rgb(243, 156, 18);
 const RED: egui::Color32 = egui::Color32::from_rgb(231, 76, 60);
 const CARD: egui::Color32 = egui::Color32::from_rgb(30, 34, 42);
 
+
+// ---- vector icons (egui Painter; no emoji-font dependency) ----------------
+#[derive(Clone, Copy, PartialEq)]
+enum Icon {
+    Shield,
+    Home,
+    Search,
+    Broom,
+    Gear,
+    Eye,
+    Play,
+    Stop,
+    Refresh,
+    Check,
+}
+
+fn draw_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height()) / 2.0; // half-size
+    let stroke = egui::Stroke::new((s * 0.16).max(1.4), color);
+    let p = |x: f32, y: f32| egui::pos2(c.x + x * s, c.y + y * s);
+    match icon {
+        Icon::Shield => {
+            let pts = vec![
+                p(0.0, -0.95), p(0.75, -0.62), p(0.75, 0.05), p(0.45, 0.62),
+                p(0.0, 0.95), p(-0.45, 0.62), p(-0.75, 0.05), p(-0.75, -0.62),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+            let check = egui::Stroke::new((s * 0.22).max(1.6), egui::Color32::WHITE);
+            painter.line_segment([p(-0.34, 0.02), p(-0.08, 0.3)], check);
+            painter.line_segment([p(-0.08, 0.3), p(0.4, -0.34)], check);
+        }
+        Icon::Home => {
+            painter.line_segment([p(-0.85, -0.05), p(0.0, -0.8)], stroke);
+            painter.line_segment([p(0.0, -0.8), p(0.85, -0.05)], stroke);
+            painter.line_segment([p(-0.6, -0.28), p(-0.6, 0.75)], stroke);
+            painter.line_segment([p(0.6, -0.28), p(0.6, 0.75)], stroke);
+            painter.line_segment([p(-0.6, 0.75), p(0.6, 0.75)], stroke);
+            painter.line_segment([p(-0.18, 0.75), p(-0.18, 0.2)], stroke);
+            painter.line_segment([p(0.18, 0.75), p(0.18, 0.2)], stroke);
+            painter.line_segment([p(-0.18, 0.2), p(0.18, 0.2)], stroke);
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(-0.18, -0.18), s * 0.55, stroke);
+            painter.line_segment(
+                [p(0.22, 0.22), p(0.8, 0.8)],
+                egui::Stroke::new((s * 0.24).max(1.8), color),
+            );
+        }
+        Icon::Broom => {
+            // Handle
+            painter.line_segment(
+                [p(0.72, -0.85), p(0.05, 0.05)],
+                egui::Stroke::new((s * 0.2).max(1.6), color),
+            );
+            // Bristle fan
+            for (x0, x1) in [(-0.05, -0.75), (0.05, -0.3), (0.12, 0.15), (0.18, 0.55)] {
+                painter.line_segment([p(x0, 0.12), p(x1, 0.85)], stroke);
+            }
+            painter.line_segment([p(-0.75, 0.85), p(0.55, 0.85)], stroke);
+        }
+        Icon::Gear => {
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = a.sin_cos();
+                painter.line_segment(
+                    [p(cos * 0.55, sin * 0.55), p(cos * 0.88, sin * 0.88)],
+                    egui::Stroke::new((s * 0.26).max(2.0), color),
+                );
+            }
+            painter.circle_stroke(c, s * 0.52, stroke);
+            painter.circle_filled(c, s * 0.2, color);
+        }
+        Icon::Eye => {
+            let pts: Vec<egui::Pos2> = (0..=20)
+                .map(|i| {
+                    let t = i as f32 / 20.0;
+                    let x = -0.9 + 1.8 * t;
+                    p(x, -0.55 * (1.0 - (2.0 * t - 1.0).powi(2)).sqrt())
+                })
+                .chain((0..=20).rev().map(|i| {
+                    let t = i as f32 / 20.0;
+                    let x = -0.9 + 1.8 * t;
+                    p(x, 0.55 * (1.0 - (2.0 * t - 1.0).powi(2)).sqrt())
+                }))
+                .collect();
+            painter.add(egui::Shape::closed_line(pts, stroke));
+            painter.circle_filled(c, s * 0.3, color);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.45, -0.7), p(-0.45, 0.7), p(0.75, 0.0)],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::Stop => {
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(s * 1.1, s * 1.1)),
+                2.0,
+                color,
+            );
+        }
+        Icon::Refresh => {
+            let pts: Vec<egui::Pos2> = (0..=24)
+                .map(|i| {
+                    let a = -0.6 + (i as f32 / 24.0) * std::f32::consts::TAU * 0.82;
+                    p(a.cos() * 0.68, a.sin() * 0.68)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, stroke));
+            // Arrow head at arc start (top right area)
+            painter.line_segment([p(0.56, -0.62), p(0.86, -0.6)], stroke);
+            painter.line_segment([p(0.56, -0.62), p(0.58, -0.3)], stroke);
+        }
+        Icon::Check => {
+            let check = egui::Stroke::new((s * 0.26).max(1.8), color);
+            painter.line_segment([p(-0.7, 0.05), p(-0.2, 0.55)], check);
+            painter.line_segment([p(-0.2, 0.55), p(0.75, -0.55)], check);
+        }
+    }
+}
+
+/// Allocate an icon-only slot and draw into it.
+fn icon_slot(ui: &mut egui::Ui, icon: Icon, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    draw_icon(ui.painter(), rect, icon, color);
+}
+
+/// Button with a vector icon + label. Returns true when clicked.
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    size: egui::Vec2,
+    fill: egui::Color32,
+    text_color: egui::Color32,
+    enabled: bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if !enabled {
+        fill.gamma_multiply(0.45)
+    } else if response.hovered() {
+        fill.gamma_multiply(1.18)
+    } else {
+        fill
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, fill);
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::vec2(20.0, 20.0),
+    );
+    draw_icon(painter, icon_rect, icon, text_color);
+    painter.text(
+        egui::pos2(rect.left() + 42.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(16.0),
+        text_color,
+    );
+    enabled && response.clicked()
+}
+
 impl App {
     fn spawn_job<F>(&mut self, job: F)
     where
@@ -461,7 +625,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("🛡").size(30.0).color(GREEN));
+                    icon_slot(ui, Icon::Shield, 36.0, GREEN);
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("ShieldClean").size(20.0).strong());
                         ui.label(
@@ -472,24 +636,27 @@ impl eframe::App for App {
                     });
                 });
                 ui.add_space(18.0);
-                for (page, label) in [
-                    (Page::Dashboard, "🏠  Dashboard"),
-                    (Page::Scan, "🔍  Scan"),
-                    (Page::Cleanup, "🧹  Cleanup"),
-                    (Page::Engines, "⚙  Engines"),
-                    (Page::Monitor, "👁  Monitor"),
+                for (page, icon, label) in [
+                    (Page::Dashboard, Icon::Home, "Dashboard"),
+                    (Page::Scan, Icon::Search, "Scan"),
+                    (Page::Cleanup, Icon::Broom, "Cleanup"),
+                    (Page::Engines, Icon::Gear, "Engines"),
+                    (Page::Monitor, Icon::Eye, "Monitor"),
                 ] {
                     let selected = self.page == page;
-                    let btn = egui::Button::new(
-                        egui::RichText::new(label).size(16.0).color(if selected {
+                    if icon_button(
+                        ui,
+                        icon,
+                        label,
+                        egui::vec2(170.0, 40.0),
+                        if selected { GREEN } else { CARD },
+                        if selected {
                             egui::Color32::WHITE
                         } else {
                             egui::Color32::LIGHT_GRAY
-                        }),
-                    )
-                    .fill(if selected { GREEN } else { CARD })
-                    .min_size(egui::vec2(170.0, 40.0));
-                    if ui.add(btn).clicked() {
+                        },
+                        true,
+                    ) {
                         self.page = page;
                         if page == Page::Cleanup && self.categories.is_empty() {
                             self.refresh_cleanup();
@@ -556,24 +723,25 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let mon = if self.monitor_child.is_some() {
-                ("👁  Monitor: ON", GREEN)
+                ("Monitor: ON", GREEN)
             } else {
-                ("👁  Monitor: off", egui::Color32::LIGHT_GRAY)
+                ("Monitor: off", egui::Color32::LIGHT_GRAY)
             };
+            icon_slot(ui, Icon::Eye, 18.0, mon.1);
             ui.label(egui::RichText::new(mon.0).color(mon.1).strong());
             ui.label(format!("·  DB: {}", self.db_path));
         });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui
-                .add(egui::Button::new("🔍  Scan a folder").min_size(egui::vec2(200.0, 42.0)))
-                .clicked()
+            if icon_button(ui, Icon::Search, "Scan a folder",
+                           egui::vec2(200.0, 42.0), CARD,
+                           egui::Color32::WHITE, true)
             {
                 self.page = Page::Scan;
             }
-            if ui
-                .add(egui::Button::new("🧹  Cleanup").min_size(egui::vec2(160.0, 42.0)))
-                .clicked()
+            if icon_button(ui, Icon::Broom, "Cleanup",
+                           egui::vec2(160.0, 42.0), CARD,
+                           egui::Color32::WHITE, true)
             {
                 self.page = Page::Cleanup;
                 if self.categories.is_empty() {
@@ -651,15 +819,9 @@ impl App {
             );
         });
         ui.add_space(8.0);
-        let label = if self.scanning { "Scanning…" } else { "▶  Start scan" };
-        if ui
-            .add_enabled(
-                !self.scanning,
-                egui::Button::new(egui::RichText::new(label).size(16.0))
-                    .fill(GREEN)
-                    .min_size(egui::vec2(180.0, 40.0)),
-            )
-            .clicked()
+        let label = if self.scanning { "Scanning…" } else { "Start scan" };
+        if icon_button(ui, Icon::Play, label, egui::vec2(180.0, 40.0),
+                       GREEN, egui::Color32::WHITE, !self.scanning)
         {
             self.start_scan();
         }
@@ -707,7 +869,10 @@ impl App {
             if !self.verdicts.is_empty()
                 && self.verdicts.iter().all(|v| v.status == "clean")
             {
-                ui.label(egui::RichText::new("✓ All clean.").color(GREEN).size(18.0));
+                ui.horizontal(|ui| {
+                    icon_slot(ui, Icon::Check, 20.0, GREEN);
+                    ui.label(egui::RichText::new("All clean.").color(GREEN).size(18.0));
+                });
             }
         });
     }
@@ -723,9 +888,9 @@ impl App {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.cleanup_busy, egui::Button::new("↻  Refresh sizes"))
-                .clicked()
+            if icon_button(ui, Icon::Refresh, "Refresh sizes",
+                           egui::vec2(170.0, 32.0), CARD,
+                           egui::Color32::WHITE, !self.cleanup_busy)
             {
                 self.refresh_cleanup();
             }
@@ -771,21 +936,15 @@ impl App {
                 }
             });
         ui.add_space(8.0);
-        if ui
-            .add_enabled(
-                !self.selected.is_empty() && !self.cleanup_busy,
-                egui::Button::new(
-                    egui::RichText::new(format!(
-                        "🧹  Clean selected ({})",
-                        human(total_selected)
-                    ))
-                    .size(16.0),
-                )
-                .fill(GREEN)
-                .min_size(egui::vec2(240.0, 40.0)),
-            )
-            .clicked()
-        {
+        if icon_button(
+            ui,
+            Icon::Broom,
+            &format!("Clean selected ({})", human(total_selected)),
+            egui::vec2(260.0, 40.0),
+            GREEN,
+            egui::Color32::WHITE,
+            !self.selected.is_empty() && !self.cleanup_busy,
+        ) {
             self.confirm_cleanup = true;
         }
         ui.add_space(14.0);
@@ -900,7 +1059,10 @@ impl App {
         );
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("↻  Engine status").clicked() {
+            if icon_button(ui, Icon::Refresh, "Engine status",
+                           egui::vec2(180.0, 32.0), CARD,
+                           egui::Color32::WHITE, true)
+            {
                 self.run_text_job(
                     "Engines status",
                     vec!["engines".into(), "status".into()],
@@ -987,13 +1149,9 @@ impl App {
         );
         ui.add_space(8.0);
         if self.monitor_child.is_none() {
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("▶  Start monitor").size(16.0))
-                        .fill(GREEN)
-                        .min_size(egui::vec2(200.0, 40.0)),
-                )
-                .clicked()
+            if icon_button(ui, Icon::Play, "Start monitor",
+                           egui::vec2(200.0, 40.0), GREEN,
+                           egui::Color32::WHITE, true)
             {
                 self.start_monitor();
             }
@@ -1001,9 +1159,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(egui::RichText::new("Monitoring…").color(GREEN).strong());
-                if ui
-                    .add(egui::Button::new("■  Stop").fill(RED).min_size(egui::vec2(120.0, 36.0)))
-                    .clicked()
+                if icon_button(ui, Icon::Stop, "Stop",
+                               egui::vec2(120.0, 36.0), RED,
+                               egui::Color32::WHITE, true)
                 {
                     self.stop_monitor();
                 }

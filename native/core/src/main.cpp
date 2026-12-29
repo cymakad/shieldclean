@@ -2,6 +2,8 @@
 //   shieldcore-cli version
 //   shieldcore-cli scan <file|dir> [--hash-list f] [--db hashes.db]
 //                    [--clamav] [--yara-rules dir] [--all] [--quarantine dir]
+//                    [--allowlist allowlist.json] [--force-quarantine]
+//   shieldcore-cli allowlist list|add|remove <allowlist.json> [hash|path]
 //   shieldcore-cli hash <file>
 //   shieldcore-cli db stats <hashes.db>
 //   shieldcore-cli db import <hashes.db> <list.txt> [source]
@@ -30,6 +32,14 @@ int main(int argc, char** argv) {
     if (cmd == "version") { std::printf("%s\n", sc_version()); return 0; }
     if (cmd == "hash" && argc >= 3) return print_json(sc_hash_file_json(argv[2]));
     if (cmd == "engines") return print_json(sc_engines_status_json());
+    if (cmd == "allowlist" && argc >= 4) {
+        std::string action = argv[2];
+        if (action == "list") return print_json(sc_allowlist_list_json(argv[3]));
+        if (action == "add" && argc >= 5)
+            return print_json(sc_allowlist_add_json(argv[3], argv[4]));
+        if (action == "remove" && argc >= 5)
+            return print_json(sc_allowlist_remove_json(argv[3], argv[4]));
+    }
     if (cmd == "db" && argc >= 4) {
         std::string action = argv[2];
         if (action == "stats") return print_json(sc_db_stats_json(argv[3]));
@@ -132,18 +142,23 @@ int main(int argc, char** argv) {
         const char* db = nullptr;
         const char* yara_rules = nullptr;
         const char* quarantine_dir = nullptr;
-        bool all = false, clamav = false;
+        const char* allowlist = nullptr;
+        bool all = false, clamav = false, force_quarantine = false;
         for (int i = 3; i < argc; ++i) {
             auto next = [&](const char*& out) { if (i + 1 < argc) out = argv[++i]; };
             if (!std::strcmp(argv[i], "--hash-list")) next(hash_list);
             else if (!std::strcmp(argv[i], "--db")) next(db);
             else if (!std::strcmp(argv[i], "--yara-rules")) next(yara_rules);
             else if (!std::strcmp(argv[i], "--quarantine")) next(quarantine_dir);
+            else if (!std::strcmp(argv[i], "--allowlist")) next(allowlist);
+            else if (!std::strcmp(argv[i], "--force-quarantine"))
+                force_quarantine = true;
             else if (!std::strcmp(argv[i], "--all")) all = true;
             else if (!std::strcmp(argv[i], "--clamav")) clamav = true;
         }
-        char* j = sc_scan_dir_ex_json(argv[2], hash_list, db, 1, all ? 1 : 0,
-                                      clamav ? 1 : 0, yara_rules ? 1 : 0, yara_rules);
+        char* j = sc_scan_dir_ex2_json(argv[2], hash_list, db, 1, all ? 1 : 0,
+                                       clamav ? 1 : 0, yara_rules ? 1 : 0,
+                                       yara_rules, allowlist);
         std::string text = j;
         int rc = print_json(j, true);
         if (quarantine_dir) {
@@ -163,9 +178,13 @@ int main(int argc, char** argv) {
                         p += needle.size();
                         return obj.substr(p, obj.find('"', p) - p);
                     };
-                    char* q = sc_quarantine_add_json(
+                    // Protected system paths: core refuses unless
+                    // --force-quarantine; allowed never reaches here
+                    // (status "allowed", not "malicious").
+                    char* q = sc_quarantine_add_ex_json(
                         quarantine_dir, path.c_str(), field("name").c_str(),
-                        field("source").c_str(), field("sha256").c_str());
+                        field("source").c_str(), field("sha256").c_str(),
+                        force_quarantine ? 1 : 0);
                     std::printf("quarantine: %s\n", q);
                     sc_free(q);
                 }

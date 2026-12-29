@@ -29,8 +29,11 @@ def watch_folders(folders, hash_db, quarantine, interval=5.0, once=False,
                     v = scan_file(p, hash_db)
                     if v.status == "malicious":
                         if quarantine_malicious:
-                            rec = quarantine.add(p, v.to_dict())
-                            on_event(f"[BLOCKED] {p} -> quarantine {rec['id']} ({v.name})")
+                            try:
+                                rec = quarantine.add(p, v.to_dict())
+                                on_event(f"[BLOCKED] {p} -> quarantine {rec['id']} ({v.name})")
+                            except (OSError, ValueError) as e:
+                                on_event(f"[MALICIOUS not quarantined] {p} ({v.name}): {e}")
                         else:
                             on_event(f"[MALICIOUS not quarantined] {p} ({v.name})")
                     elif v.status == "suspicious":

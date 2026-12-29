@@ -1,9 +1,9 @@
 ; ShieldClean Inno Setup script.
 ; Prereq: PyInstaller output in ..\dist\ShieldClean (see build.ps1).
 ; Compile: ISCC.exe packaging\shieldclean.iss
-; Output:  dist\ShieldClean-Setup-0.9.0-x64.exe
+; Output:  dist\ShieldClean-Setup-1.0.0-x64.exe
 #define AppName "ShieldClean"
-#define AppVersion "0.9.0"
+#define AppVersion "1.0.0"
 #define AppPublisher "ShieldClean"
 #define AppExe "ShieldClean.exe"
 

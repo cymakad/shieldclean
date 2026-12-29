@@ -21,8 +21,31 @@ class Quarantine:
     def _save(self):
         self.index_path.write_text(json.dumps(self.index, indent=2), encoding="utf-8")
 
-    def add(self, path, verdict: dict) -> dict:
-        src = Path(path); qid = uuid.uuid4().hex[:12]
+    def add(self, path, verdict: dict, force: bool = False) -> dict:
+        """Move a file into quarantine.
+
+        False-positive guardrails: allowlisted files are never
+        quarantined (no override — remove the allowlist entry first),
+        and protected system paths (System32/SysWOW64/WinSxS, /usr/bin,
+        /bin) are refused unless force=True, so monitor/scan
+        auto-quarantine can never move a system binary."""
+        src = Path(path)
+        verdict = verdict or {}
+        if verdict.get("status") == "allowed":
+            raise PermissionError(
+                f"allowlisted file is never quarantined: {src}")
+        from .scanner import Allowlist, is_protected_path
+        if Allowlist.load().matches(
+                src, verdict.get("md5", ""), verdict.get("sha1", ""),
+                verdict.get("sha256", "")):
+            raise PermissionError(
+                f"allowlisted file is never quarantined: {src}")
+        if not force and (verdict.get("protected")
+                          or is_protected_path(src)):
+            raise PermissionError(
+                f"protected system path, refusing to quarantine "
+                f"(use force to override): {src}")
+        qid = uuid.uuid4().hex[:12]
         dest = self.root / f"{qid}.quarantine"
         shutil.move(str(src), str(dest))
         # strip execute bits where the OS supports it (defence in depth; .quarantine rename is primary)

@@ -7,7 +7,7 @@ import os, sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 ICON = str(ROOT / "packaging" / "shieldclean.ico") if sys.platform == "win32" else None
 
 datas = [

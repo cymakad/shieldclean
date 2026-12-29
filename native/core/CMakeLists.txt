@@ -28,6 +28,28 @@ else()
   target_link_libraries(shieldcore_static PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
+# PE-parser fuzzing (fuzz/fuzz_pe.cpp). Standalone mutational harness
+# by default; with clang + -DSHIELDCLEAN_LIBFUZZER=ON it builds a
+# libFuzzer binary instead. Sanitizers on for the fuzz target only.
+option(SHIELDCLEAN_FUZZ "Build PE-parser fuzz harness" OFF)
+option(SHIELDCLEAN_LIBFUZZER "Build fuzz_pe as libFuzzer binary (clang)" OFF)
+if(SHIELDCLEAN_FUZZ)
+  add_executable(fuzz_pe fuzz/fuzz_pe.cpp)
+  target_link_libraries(fuzz_pe PRIVATE shieldcore_static)
+  if(SHIELDCLEAN_LIBFUZZER)
+    target_compile_definitions(fuzz_pe PRIVATE SHIELDCLEAN_LIBFUZZER)
+    target_compile_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_options(fuzz_pe PRIVATE -fsanitize=fuzzer,address,undefined)
+  elseif(NOT WIN32)
+    target_compile_options(fuzz_pe PRIVATE -fsanitize=address,undefined
+                                           -fno-sanitize-recover=all)
+    target_link_options(fuzz_pe PRIVATE -fsanitize=address,undefined)
+    # The core objects under test need sanitizers too.
+    target_compile_options(shieldcore_static PRIVATE
+                           -fsanitize=address,undefined -fno-sanitize-recover=all)
+  endif()
+endif()
+
 enable_testing()
 add_executable(shieldcore-tests tests/test_core.cpp)
 target_link_libraries(shieldcore-tests PRIVATE shieldcore_static)

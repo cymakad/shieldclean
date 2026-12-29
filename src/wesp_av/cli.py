@@ -2,7 +2,7 @@ from __future__ import annotations
 import argparse, json, os, sys
 from pathlib import Path
 from . import __version__
-from .scanner import load_hash_db, scan_path
+from .scanner import Allowlist, load_hash_db, scan_path
 from .quarantine import Quarantine
 from . import canary, cleanup, downloads, engines, feeds, registry_audit, firewall, monitor, updates
 from .hashdb import HashDB
@@ -35,8 +35,21 @@ def main(argv=None) -> int:
                    help="quarantine malicious hits (suspicious are only reported)")
     p.add_argument("--no-clamav", action="store_true"); p.add_argument("--no-yara", action="store_true"); p.add_argument("--all", action="store_true",
                    help="show clean files too")
+    p.add_argument("--allowlist", default="",
+                   help="allowlist.json path (default: data/allowlist.json)")
+    p.add_argument("--force-quarantine", action="store_true",
+                   help="also quarantine protected system paths (dangerous)")
+    p = sub.add_parser("allowlist",
+                       help="user allowlist: add/remove/list hashes or file paths")
+    p.add_argument("action", choices=["add", "remove", "list"])
+    p.add_argument("value", nargs="?", help="md5/sha1/sha256 hash or file path")
+    p.add_argument("--file", default="", help="allowlist.json path")
     p = sub.add_parser("quarantine", help="list / restore / delete")
-    p.add_argument("action", choices=["list", "restore", "delete"]); p.add_argument("id", nargs="?")
+    p.add_argument("action", choices=["list", "restore", "restore-allow", "delete"])
+    p.add_argument("id", nargs="?")
+    p.add_argument("--allow", action="store_true",
+                   help="with restore: also allowlist the file (hash + path) "
+                        "so it is never quarantined again")
     p = sub.add_parser("cleanup", help="disk cleanup preview / run selected categories")
     p.add_argument("--run", action="store_true"); p.add_argument("--execute", action="store_true")
     p.add_argument("--categories", default="user-temp,windows-temp,thumbnails,wer,crash-dumps")
@@ -90,24 +103,55 @@ def main(argv=None) -> int:
 
     if args.cmd == "doctor":
         _print(doctor()); return 0
+    if args.cmd == "allowlist":
+        allow = Allowlist.load(args.file or None)
+        if args.action == "list":
+            _print(allow.to_dict()); return 0
+        if not args.value:
+            print("give a hash or file path"); return 2
+        if args.action == "add":
+            kind = allow.add(args.value)
+            print(f"allowlisted {kind}: {args.value}  ({allow.path})")
+            return 0
+        removed = allow.remove(args.value)
+        print("removed:" if removed else "not in allowlist:", args.value)
+        return 0 if removed else 1
     if args.cmd == "scan":
         db = _db(args); q = Quarantine() if args.quarantine else None
+        allow = Allowlist.load(args.allowlist or None)
         hits = 0
-        for v in scan_path(args.path, db, use_clamav=not args.no_clamav, use_yara=not args.no_yara):
+        for v in scan_path(args.path, db, use_clamav=not args.no_clamav,
+                           use_yara=not args.no_yara, allowlist=allow):
             if v.status != "clean" or args.all:
                 print(f"[{v.status.upper()}] {v.path} {v.name} {v.source} "
                       f"score={v.score} {'; '.join(v.reasons)} sha256={v.sha256}")
             if v.status == "malicious":
                 hits += 1
                 if q:
-                    rec = q.add(v.path, v.to_dict())
-                    print(f"  -> quarantined as {rec['id']}")
+                    try:
+                        rec = q.add(v.path, v.to_dict(),
+                                    force=args.force_quarantine)
+                        print(f"  -> quarantined as {rec['id']}")
+                    except PermissionError as e:
+                        # protected system path: report, never auto-move
+                        print(f"  -> NOT quarantined: {e}")
         print(f"done: {hits} malicious")
         return 1 if hits else 0
     if args.cmd == "quarantine":
         q = Quarantine()
         if args.action == "list": _print(q.list())
-        elif args.action == "restore": print("restored:", q.restore(args.id))
+        elif args.action in ("restore", "restore-allow"):
+            rec = next((r for r in q.list() if r["id"] == args.id), None)
+            restored = q.restore(args.id)
+            print("restored:", restored)
+            if args.allow or args.action == "restore-allow":
+                # Restore-and-allow: vouch for this exact file so the
+                # same false positive never quarantines it again.
+                allow = Allowlist.load()
+                if rec and rec.get("sha256"):
+                    allow.add(rec["sha256"])
+                allow.add(restored)
+                print(f"allowlisted hash + path in {allow.path}")
         else: q.delete(args.id); print("deleted:", args.id)
         return 0
     if args.cmd == "cleanup":
