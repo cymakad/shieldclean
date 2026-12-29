@@ -32,3 +32,7 @@ enable_testing()
 add_executable(shieldcore-tests tests/test_core.cpp)
 target_link_libraries(shieldcore-tests PRIVATE shieldcore_static)
 add_test(NAME shieldcore-tests COMMAND shieldcore-tests)
+if(WIN32)
+  set_property(TARGET shieldcore-tests
+               PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
