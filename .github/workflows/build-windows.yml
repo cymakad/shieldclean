@@ -1,0 +1,77 @@
+name: Build Windows installer
+
+# Push this repo to GitHub, then run manually (Actions tab) or tag v*.
+# Produces ShieldClean-Setup-<version>-x64.exe as a workflow artifact,
+# and attaches it to the GitHub Release when triggered by a v* tag.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: pip install pyinstaller pillow
+      - name: Generate icon (binary files are not committed)
+        run: python packaging/make_icon.py
+      - name: Run tests
+        shell: pwsh
+        run: |
+          $env:SHIELDCLEAN_DATA = "$env:TEMP\shieldclean-test"
+          python -m unittest discover tests
+      - name: Build exes (PyInstaller)
+        run: python -m PyInstaller packaging/shieldclean.spec --noconfirm --clean
+      - name: Smoke test CLI
+        shell: pwsh
+        run: |
+          .\dist\ShieldClean\ShieldCleanCLI.exe doctor
+          .\dist\ShieldClean\ShieldCleanCLI.exe engines status
+          .\dist\ShieldClean\ShieldCleanCLI.exe engines test
+      - name: Build C++ core (CMake/MSVC)
+        shell: pwsh
+        run: |
+          cmake -S native/core -B native/core/build -A x64
+          cmake --build native/core/build --config Release
+          native\core\build\Release\shieldcore-tests.exe
+          native\core\build\Release\shieldcore-cli.exe version
+      - name: Build Rust GUI (egui)
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path gui-rust/Cargo.toml
+          Copy-Item gui-rust\target\release\shieldclean-gui.exe dist\ShieldClean\ShieldCleanRust.exe
+          Copy-Item native\core\build\Release\shieldcore-cli.exe dist\ShieldClean\
+          Copy-Item native\core\build\Release\shieldcore.dll dist\ShieldClean\
+      - name: Verify installer payload
+        shell: pwsh
+        run: |
+          foreach ($f in @("dist\ShieldClean\ShieldClean.exe","dist\ShieldClean\ShieldCleanCLI.exe","dist\ShieldClean\ShieldCleanRust.exe","dist\ShieldClean\shieldcore-cli.exe","dist\ShieldClean\shieldcore.dll")) {
+            if (-not (Test-Path $f)) { throw "missing from installer payload: $f" }
+          }
+          dist\ShieldClean\shieldcore-cli.exe version
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\shieldclean.iss
+          Get-FileHash dist\ShieldClean-Setup-*.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShieldClean-Windows-x64
+          path: |
+            dist/ShieldClean-Setup-*.exe
+          if-no-files-found: error
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ShieldClean-Setup-*.exe
