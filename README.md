@@ -1,4 +1,6 @@
-# ShieldClean v0.8.1 — antivirus + cleanup prototype (Windows)
+# ShieldClean v0.9.0 — antivirus + cleanup prototype (Windows)
+
+**Coded by Muse** (completed with the help of Muse).
 
 Working title. Read `spec/PLAN.md` first: it explains why `wesp.sys`
 (Microsoft's Windows Endpoint Security Platform driver) can be developed
@@ -37,10 +39,56 @@ run.bat engines update               :: freshclam signature download
 run.bat engines test                 :: EICAR through ClamAV + YARA
 run.bat yara list
 run.bat yara import rules.zip        :: .yar/.yara file, folder, or zip
+run.bat update status                :: last signature/app update state
+run.bat update signatures            :: feeds + freshclam, rollback on bad update
+run.bat update check                 :: GitHub Releases app update check
+run.bat update download              :: download installer (never auto-installed)
+run.bat update install-task --execute :: daily 03:00 signature update task
+run.bat canary plant                 :: ransomware canaries in Documents/Desktop
+run.bat canary check                 :: canary integrity check
+run.bat downloads watch              :: scan-on-download watcher
 ```
 
 Everything destructive is dry-run until `--execute`. Docker volumes need
 `--level volumes --execute --yes-volumes` (they can hold databases).
+
+## v0.9.0 — auto-update, bundled engines, canary, scan-on-download
+
+Coded by Muse.
+
+- **Signature auto-update:** hash feeds (abuse.ch, env `ABUSECH_AUTH_KEY`
+  only, never stored) + freshclam + YARA rule validation, run silently
+  by the monitor service when due (default every 12 h) and by a daily
+  03:00 Task Scheduler task (`update install-task`). A pre-update
+  snapshot is taken first; any failure or validation error **rolls
+  back** to it, so a bad feed cannot leave the DB worse than before.
+  State/last-check persist in `data/update-state.json`.
+- **App update check:** queries GitHub Releases
+  (`cymakad/shieldclean`), compares versions, and on `update download`
+  fetches the installer with SHA256 verification against the
+  GitHub-published digest. It **never installs silently** — you run the
+  installer yourself.
+- **ClamAV + YARA bundled in the installer:** CI/`build.ps1` download
+  pinned official Windows builds (ClamAV 1.5.5, YARA 4.6.0) with
+  fail-closed SHA256 verification into `tools\clamav` / `tools\yara`;
+  engine discovery prefers the bundled copies. First run still needs
+  `engines update` for ClamAV signatures. Licences:
+  `THIRD-PARTY-NOTICES.md` — ClamAV is GPL-2.0 (separate program, never
+  linked; source at github.com/Cisco-Talos/clamav; keep its licence
+  files and this notice if you redistribute), YARA is BSD-3-Clause.
+  Note the installer grows by ~225 MB (ClamAV portable zip).
+- **Ransomware canary:** decoy files in Documents/Desktop
+  (configurable `canary_folders`); modification/deletion/rename trips
+  an alert with heuristic candidate processes. Killing is opt-in
+  (`canary_kill`, default off) and only for known-bad-hash processes;
+  default is alert + quarantine known-bad suspects only.
+- **Scan-on-download:** the monitor service watches Downloads
+  (configurable), waits for partial files (`.crdownload`/`.part`/…) to
+  finish and size to settle, then scans and quarantines malicious
+  files. `downloads watch|status` CLI; toggles in `data/config.json`
+  (`download_watch`, `canary_enabled`, `auto_update_signatures`, …).
+- GUI: Python GUI gains a Protection tab; Rust GUI Engines/Monitor
+  pages gain update/canary/download buttons (via ShieldCleanCLI).
 
 ## v0.8.1 — push-ready packaging fix
 
@@ -148,7 +196,7 @@ Architecture: `spec/ARCHITECTURE-v0.5.md`.
   (venv + PyInstaller + tests + smoke; Inno Setup 6 if present, else
   portable zip).
 - **Or GitHub Actions:** push the repo, run the *Build Windows installer*
-  workflow (`.github/workflows/build-windows.yml`) or tag `v0.8.1` —
+  workflow (`.github/workflows/build-windows.yml`) or tag `v0.9.0` —
   `windows-latest` builds, smoke-tests, and uploads/attaches the setup exe.
 - Installed builds keep data in `%ProgramData%\ShieldClean`
   (`SHIELDCLEAN_DATA` still overrides); `install-engines.ps1` then puts
