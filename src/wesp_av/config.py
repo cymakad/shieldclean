@@ -44,6 +44,16 @@ DEFAULTS = {
     "process_check_seconds": 60,
     "poll_seconds": 5,
     "temp_days": 7,
+    # v0.9: auto-update / canary / scan-on-download
+    "auto_update_signatures": True,
+    "update_interval_hours": 12,
+    "app_update_check": True,
+    "canary_enabled": True,
+    "canary_folders": [],           # empty = Documents, Desktop
+    "canary_kill": False,           # opt-in; kill only known-bad candidates
+    "download_watch": True,
+    "download_folder": "",          # empty = ~/Downloads
+    "download_settle_seconds": 3,
 }
 
 def load_config() -> dict:
