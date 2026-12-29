@@ -100,10 +100,16 @@ def yara_rule_files() -> list[Path]:
             files += sorted(base.rglob("*.yar")) + sorted(base.rglob("*.yara"))
     return files
 
+def _bundled(path) -> bool:
+    """True if the tool came from the installer-bundled tools/ folder."""
+    return bool(path) and str(ROOT / "tools") in str(path)
+
 def status() -> dict:
     clam, yara = clamav_tools(), yara_tools()
     rules = yara_rule_files()
     return {
+        "bundled": {"clamav": _bundled(clam["clamscan"] or clam["clamdscan"]),
+                    "yara": _bundled(yara["yara"])},
         "clamav": {**clam,
                    "version": _version(clam["clamscan"] or clam["clamdscan"], "--version"),
                    "db": clamav_db_status(),
