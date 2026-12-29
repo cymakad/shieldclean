@@ -7,15 +7,17 @@ import os, sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 ICON = str(ROOT / "packaging" / "shieldclean.ico") if sys.platform == "win32" else None
 
 datas = [
     (str(ROOT / "rules"), "rules"),          # seed hashes + bundled YARA rules
     (str(ROOT / "README.md"), "."),
     (str(ROOT / "install-engines.ps1"), "."),
+    (str(ROOT / "THIRD-PARTY-NOTICES.md"), "."),
 ]
-hidden = ["wesp_av.gui", "wesp_av.service_win"]  # lazy imports
+hidden = ["wesp_av.gui", "wesp_av.service_win", "wesp_av.updates",
+          "wesp_av.canary", "wesp_av.downloads"]  # lazy imports
 
 def version_info(name, description):
     if sys.platform != "win32":
