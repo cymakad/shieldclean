@@ -1,0 +1,11 @@
+data/
+__pycache__/
+*.pyc
+dist/
+build/
+.venv-build/
+tools/
+native/core/build/
+gui-rust/target/
+packaging/shieldclean.ico
+packaging/shieldclean.png
