@@ -4,7 +4,7 @@ from pathlib import Path
 from . import __version__
 from .scanner import load_hash_db, scan_path
 from .quarantine import Quarantine
-from . import cleanup, engines, feeds, registry_audit, firewall, monitor
+from . import canary, cleanup, downloads, engines, feeds, registry_audit, firewall, monitor, updates
 from .hashdb import HashDB
 from .service import MonitorService, combined_db, run_task_scheduler, service_status
 from .doctor import doctor
@@ -23,8 +23,9 @@ def _print(obj):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="shieldclean",
-        description="ShieldClean v0.4.  Dry-run by default; --execute to act.")
-    ap.add_argument("--version", action="version", version=__version__)
+        description="ShieldClean (coded by Muse). Dry-run by default; --execute to act.")
+    ap.add_argument("--version", action="version",
+                    version=f"ShieldClean {__version__} (coded by Muse)")
     ap.add_argument("--db", action="append", help="extra sha256 list (txt/csv/json)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -68,6 +69,18 @@ def main(argv=None) -> int:
     p.add_argument("action", choices=["status", "update", "test"])
     p = sub.add_parser("yara", help="YARA rules: list / import file, folder or zip")
     p.add_argument("action", choices=["list", "import"]); p.add_argument("file", nargs="?")
+    p = sub.add_parser("update", help="signature auto-update / app update check (never auto-installs)")
+    p.add_argument("action", choices=["status", "signatures", "check", "download",
+                                       "install-task", "uninstall-task", "task-status"])
+    p.add_argument("--execute", action="store_true")
+    p.add_argument("--no-freshclam", action="store_true")
+    p = sub.add_parser("canary", help="ransomware canary: plant / check / status / remove")
+    p.add_argument("action", choices=["plant", "check", "status", "remove"])
+    p.add_argument("--folders", default="", help="comma-separated; default Documents,Desktop")
+    p = sub.add_parser("downloads", help="scan-on-download watcher")
+    p.add_argument("action", choices=["watch", "status"])
+    p.add_argument("--folder", default="")
+    p.add_argument("--once", action="store_true")
     p = sub.add_parser("gui", help="open the GUI")
     p = sub.add_parser("service", help="monitor service daemon / logon task")
     p.add_argument("action", choices=["run", "status", "install-task", "uninstall-task", "task-status"])
@@ -187,6 +200,60 @@ def main(argv=None) -> int:
                     "tools": engines.yara_tools()}); return 0
         if not args.file: print("give a .yar file, folder, or .zip"); return 2
         _print(engines.import_yara_rules(args.file)); return 0
+    if args.cmd == "update":
+        if args.action == "status":
+            _print(updates.status()); return 0
+        if args.action == "signatures":
+            result = updates.update_signatures(run_freshclam=not args.no_freshclam,
+                                               on_event=print)
+            _print(result); return 0 if result["ok"] else 2
+        if args.action == "check":
+            info = updates.check_app_update(); _print(info)
+            if info["update_available"]:
+                print(f"Update available: {info['latest']} (you have {info['current']}). "
+                      "Run 'update download', then run the installer yourself.")
+            return 0
+        if args.action == "download":
+            info = updates.check_app_update()
+            if not info["update_available"]:
+                print(f"already up to date ({info['current']})"); return 0
+            _print(updates.download_installer(info)); return 0
+        mapping = {"install-task": "install", "uninstall-task": "uninstall",
+                   "task-status": "status"}
+        _print(updates.run_update_task(mapping[args.action], execute=args.execute))
+        if not args.execute and args.action != "task-status":
+            print("dry-run: add --execute to apply")
+        return 0
+    if args.cmd == "canary":
+        folders = [s.strip() for s in args.folders.split(",") if s.strip()] or None
+        if args.action == "plant":
+            _print(canary.plant(folders)); return 0
+        if args.action == "remove":
+            _print(canary.remove()); return 0
+        if args.action == "status":
+            _print(canary.status()); return 0
+        result = canary.check(); _print(result)
+        if not result["ok"]:
+            canary.respond(result["tampered"], hash_db=_db(args),
+                           quarantine=Quarantine(), on_event=print)
+            return 1
+        return 0
+    if args.cmd == "downloads":
+        if args.action == "status":
+            _print(downloads.status()); return 0
+        from .config import load_config
+        cfg = load_config()
+        folder = args.folder or downloads.default_folder(cfg)
+        watcher = downloads.DownloadWatcher(
+            folder, _db(args), Quarantine(),
+            settle_seconds=float(cfg.get("download_settle_seconds", 3)),
+            quarantine_malicious=bool(cfg.get("quarantine_malicious", True)))
+        print("watching downloads:", folder, "(Ctrl+C to stop)")
+        try:
+            watcher.run(once=args.once)
+        except KeyboardInterrupt:
+            print("stopped")
+        return 0
     if args.cmd == "gui":
         from .gui import main as gui_main
         gui_main(); return 0
