@@ -29,20 +29,37 @@ class TestFakeEngines(unittest.TestCase):
     def test_batch_scan_with_fake_clamav_and_yara(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            # fake clamscan: flags any file-list entry containing 'evil'
-            fake_exe(d, "clamscan", """
+            if sys.platform == "win32":
+                # fake engines as .bat wrappers (engines._cmd runs them via cmd.exe)
+                (d / "clamscan.bat").write_text(
+                    "@echo off\r\nsetlocal EnableDelayedExpansion\r\n"
+                    "for %%a in (%*) do (set \"arg=%%~a\" & "
+                    "if \"!arg:~0,12!\"==\"--file-list=\" set \"list=!arg:~12!\")\r\n"
+                    "for /f \"usebackq delims=\" %%f in (\"%list%\") do "
+                    "(echo %%f | findstr /i \"evil\" >nul && echo %%f: Fake.Trojan FOUND)\r\n"
+                    "exit /b 1\r\n")
+                (d / "yara.bat").write_text(
+                    "@echo off\r\n"
+                    "for %%f in (%*) do (echo %%~f | findstr /i \"yara-hit\" >nul && "
+                    "echo Suspicious_Fake %%~f)\r\n"
+                    "exit /b 0\r\n")
+                clam, yara = d / "clamscan.bat", d / "yara.bat"
+            else:
+                # fake clamscan: flags any file-list entry containing 'evil'
+                fake_exe(d, "clamscan", """
 for a in "$@"; do case "$a" in --file-list=*) list="${a#--file-list=}";; esac; done
 while IFS= read -r f; do case "$f" in *evil*) echo "$f: Fake.Trojan FOUND";; esac; done < "$list"
 exit 1
 """)
-            # fake yara: flags files containing 'yara-hit'
-            fake_exe(d, "yara", """
+                # fake yara: flags files containing 'yara-hit'
+                fake_exe(d, "yara", """
 shift
 for f in "$@"; do case "$f" in *yara-hit*) echo "Suspicious_Fake $f";; esac; done
 exit 0
 """)
-            env = {"SHIELDCLEAN_CLAMSCAN": str(d / "clamscan"),
-                   "SHIELDCLEAN_YARA": str(d / "yara"),
+                clam, yara = d / "clamscan", d / "yara"
+            env = {"SHIELDCLEAN_CLAMSCAN": str(clam),
+                   "SHIELDCLEAN_YARA": str(yara),
                    "SHIELDCLEAN_DATA": str(d / "data")}
             old = {k: os.environ.get(k) for k in env}
             os.environ.update(env)
