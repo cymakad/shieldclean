@@ -30,19 +30,22 @@ class TestFakeEngines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             if sys.platform == "win32":
-                # fake engines as .bat wrappers (engines._cmd runs them via cmd.exe)
+                # fake engines: Python scripts behind .bat wrappers
+                # (batch argument parsing splits on '=', so no pure-batch fake)
+                (d / "fake_clam.py").write_text(
+                    "import sys\n"
+                    "lst = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--file-list=')][0]\n"
+                    "for f in open(lst, encoding='utf-8').read().splitlines():\n"
+                    "    if 'evil' in f: print(f + ': Fake.Trojan FOUND')\n"
+                    "sys.exit(1)\n")
+                (d / "fake_yara.py").write_text(
+                    "import sys\n"
+                    "for f in sys.argv[1:]:\n"
+                    "    if 'yara-hit' in f: print('Suspicious_Fake ' + f)\n")
                 (d / "clamscan.bat").write_text(
-                    "@echo off\r\nsetlocal EnableDelayedExpansion\r\n"
-                    "for %%a in (%*) do (set \"arg=%%~a\" & "
-                    "if \"!arg:~0,12!\"==\"--file-list=\" set \"list=!arg:~12!\")\r\n"
-                    "for /f \"usebackq delims=\" %%f in (\"%list%\") do "
-                    "(echo %%f | findstr /i \"evil\" >nul && echo %%f: Fake.Trojan FOUND)\r\n"
-                    "exit /b 1\r\n")
+                    '@echo off\r\npython "%~dp0fake_clam.py" %*\r\n')
                 (d / "yara.bat").write_text(
-                    "@echo off\r\n"
-                    "for %%f in (%*) do (echo %%~f | findstr /i \"yara-hit\" >nul && "
-                    "echo Suspicious_Fake %%~f)\r\n"
-                    "exit /b 0\r\n")
+                    '@echo off\r\npython "%~dp0fake_yara.py" %*\r\n')
                 clam, yara = d / "clamscan.bat", d / "yara.bat"
             else:
                 # fake clamscan: flags any file-list entry containing 'evil'
