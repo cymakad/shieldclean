@@ -9,3 +9,4 @@ native/core/build/
 gui-rust/target/
 packaging/shieldclean.ico
 packaging/shieldclean.png
+build-cache/
