@@ -195,6 +195,37 @@ fn run_core(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Locate ShieldCleanCLI (Python app: updates/canary/downloads live there).
+fn python_cli() -> PathBuf {
+    if let Ok(p) = std::env::var("SHIELDCLEAN_CLI") {
+        return PathBuf::from(p);
+    }
+    let exe_name = if cfg!(windows) { "ShieldCleanCLI.exe" } else { "ShieldCleanCLI" };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cand = dir.join(exe_name);
+            if cand.exists() {
+                return cand;
+            }
+        }
+    }
+    PathBuf::from(exe_name)
+}
+
+fn run_python_cli(args: &[&str]) -> Result<String, String> {
+    let out = Command::new(python_cli())
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run ShieldCleanCLI: {e}"))?;
+    let mut s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !err.is_empty() {
+        if !s.is_empty() { s.push('\n'); }
+        s.push_str(&err);
+    }
+    Ok(s)
+}
+
 fn human(bytes: u64) -> String {
     let mut n = bytes as f64;
     for unit in ["B", "KB", "MB", "GB", "TB"] {
@@ -287,6 +318,15 @@ impl App {
         self.spawn_job(move || {
             let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
             let body = run_core(&refs).unwrap_or_else(|e| e);
+            Job::Text(title, body)
+        });
+    }
+
+    fn run_py_text_job(&mut self, title: &str, args: Vec<String>) {
+        let title = title.to_string();
+        self.spawn_job(move || {
+            let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            let body = run_python_cli(&refs).unwrap_or_else(|e| e);
             Job::Text(title, body)
         });
     }
@@ -568,6 +608,20 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
+            if ui.button("Update signatures").clicked() {
+                self.run_py_text_job("Signature update",
+                    vec!["update".into(), "signatures".into()]);
+            }
+            if ui.button("Check app update").clicked() {
+                self.run_py_text_job("App update check",
+                    vec!["update".into(), "check".into()]);
+            }
+            if ui.button("Update status").clicked() {
+                self.run_py_text_job("Update status",
+                    vec!["update".into(), "status".into()]);
+            }
+        });
+        ui.horizontal(|ui| {
             ui.label("Hash DB:");
             ui.add(egui::TextEdit::singleline(&mut self.db_path).desired_width(400.0));
         });
@@ -834,12 +888,13 @@ impl App {
 
     fn engines_page(&mut self, ui: &mut egui::Ui) {
         ui.heading("Engines");
+        ui.label(format!("ShieldClean {} — coded by Muse", env!("CARGO_PKG_VERSION")));
         ui.label(format!("C++ core: {}", self.core_version));
         ui.label(format!("Core binary: {}", core_cli().display()));
         ui.label(
             egui::RichText::new(
                 "ClamAV + YARA run as separate subprocess engines, never linked. \
-                 Install with install-engines.ps1, then update signatures (freshclam).",
+                 Bundled in the installer (tools\\clamav, tools\\yara).                  Signature updates roll back automatically on failure.",
             )
             .weak(),
         );
@@ -910,6 +965,22 @@ impl App {
                 egui::TextEdit::singleline(&mut self.quarantine_dir).desired_width(420.0),
             );
         });
+        ui.horizontal(|ui| {
+            if ui.button("Canary status").clicked() {
+                self.run_py_text_job("Canary status",
+                    vec!["canary".into(), "status".into()]);
+            }
+            if ui.button("Plant canaries").clicked() {
+                self.run_py_text_job("Canary plant",
+                    vec!["canary".into(), "plant".into()]);
+            }
+            if ui.button("Scan-on-download status").clicked() {
+                self.run_py_text_job("Downloads status",
+                    vec!["downloads".into(), "status".into()]);
+            }
+        });
+        ui.label(egui::RichText::new(
+            "Ransomware canary + scan-on-download + silent signature updates              run inside the monitor service (ShieldCleanCLI service run).              Canary kill is opt-in (config canary_kill), known-bad only.").weak());
         ui.checkbox(
             &mut self.kill_known_bad,
             "Kill known-bad running processes (checked at monitor start)",
