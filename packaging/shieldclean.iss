@@ -1,9 +1,9 @@
 ; ShieldClean Inno Setup script.
 ; Prereq: PyInstaller output in ..\dist\ShieldClean (see build.ps1).
 ; Compile: ISCC.exe packaging\shieldclean.iss
-; Output:  dist\ShieldClean-Setup-0.8.1-x64.exe
+; Output:  dist\ShieldClean-Setup-0.9.0-x64.exe
 #define AppName "ShieldClean"
-#define AppVersion "0.8.1"
+#define AppVersion "0.9.0"
 #define AppPublisher "ShieldClean"
 #define AppExe "ShieldClean.exe"
 
@@ -39,6 +39,7 @@ Name: "logontask"; Description: "Start ShieldClean Monitor at logon (recommended
 Source: "..\dist\ShieldClean\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\install-engines.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 ; Writable data home (hash DB, quarantine, logs, ClamAV signatures/tools).
@@ -56,12 +57,17 @@ Name: "{autodesktop}\ShieldClean"; Filename: "{app}\{#AppExe}"; Tasks: desktopic
 Filename: "{app}\ShieldCleanCLI.exe"; Parameters: "service install-task --execute"; \
   Tasks: logontask; Flags: runhidden waituntilterminated; \
   StatusMsg: "Registering monitor logon task..."
+Filename: "{app}\ShieldCleanCLI.exe"; Parameters: "update install-task --execute"; \
+  Tasks: logontask; Flags: runhidden waituntilterminated; \
+  StatusMsg: "Registering daily signature-update task..."
 Filename: "{app}\{#AppExe}"; Description: "Launch ShieldClean"; \
   Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\ShieldCleanCLI.exe"; Parameters: "service uninstall-task --execute"; \
   Flags: runhidden waituntilterminated; RunOnceId: "RemoveLogonTask"
+Filename: "{app}\ShieldCleanCLI.exe"; Parameters: "update uninstall-task --execute"; \
+  Flags: runhidden waituntilterminated; RunOnceId: "RemoveUpdateTask"
 
 [UninstallDelete]
 ; Program files only. %ProgramData%\ShieldClean (quarantine, hash DB,
