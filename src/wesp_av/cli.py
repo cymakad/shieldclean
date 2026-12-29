@@ -136,6 +136,7 @@ def main(argv=None) -> int:
                         # protected system path: report, never auto-move
                         print(f"  -> NOT quarantined: {e}")
         print(f"done: {hits} malicious")
+        db.close()  # Windows: open sqlite handle locks hashes.db
         return 1 if hits else 0
     if args.cmd == "quarantine":
         q = Quarantine()

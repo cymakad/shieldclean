@@ -1,6 +1,6 @@
 """v1.0 false-positive guardrails: allowlist, protected system paths,
 heuristic signal tuning, restore-and-allow."""
-import hashlib, io, json, os, sys, tempfile, unittest
+import gc, hashlib, io, json, os, sys, tempfile, unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -25,6 +25,7 @@ class GuardrailCase(unittest.TestCase):
 
     def tearDown(self):
         self.env.stop()
+        gc.collect()  # Windows: release any sqlite handle before rmtree
         self.tmp.cleanup()
 
     def write(self, rel, data=b"hello"):
