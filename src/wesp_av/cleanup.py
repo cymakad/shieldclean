@@ -57,7 +57,7 @@ def _iter_category_files(cat: Category):
         for p in cand:
             try:
                 st = p.stat()
-                if st.st_mtime <= cutoff: yield p, st.st_size
+                if cat.min_age_days <= 0 or st.st_mtime <= cutoff: yield p, st.st_size
             except OSError: continue
 
 def plan(temp_days: float = 7) -> list[Category]:
