@@ -1,4 +1,4 @@
-import hashlib, io, os, sys, tempfile, unittest
+import hashlib, io, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -91,6 +91,7 @@ class TestSignatureRollback(TempData):
         self.assertIsNone(db2.lookup("c" * 64))
         self.assertIsNotNone(db2.lookup("a" * 64))
         db2.close()
+        db.close()
 
     def test_missing_auth_key_skips_not_fails(self):
         db = self.make_db()
@@ -112,6 +113,8 @@ class TestCanary(TempData):
         self.assertEqual(out["total"], len(canary.CANARY_NAMES))
         self.assertTrue(canary.check()["ok"])
         victim = folder / canary.CANARY_NAMES[0]
+        if sys.platform == "win32":  # hidden files deny truncate-open on Windows
+            subprocess.run(["attrib.exe", "-H", str(victim)], capture_output=True)
         victim.write_bytes(b"encrypted by ransomware")
         result = canary.check()
         self.assertFalse(result["ok"])
