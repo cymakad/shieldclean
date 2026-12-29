@@ -64,3 +64,9 @@ class HashDB:
                 "recent_runs": [{"source": s, "fetched": f, "added": a, "total": t, "note": n}
                                 for s, f, a, t, n in last]}
     def close(self): self.conn.close()
+
+    def reopen(self):
+        """Close and reconnect in place (e.g. after the DB file was restored)."""
+        try: self.conn.close()
+        except Exception: pass
+        self.conn = sqlite3.connect(str(self.path), check_same_thread=False)
